@@ -9,6 +9,7 @@ const BACKEND_URL = "https://dapan-api-secure.onrender.com";
 
 export default function NotificationBell({ notifications = [] }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [optimisticReadIds, setOptimisticReadIds] = useState(new Set());
   const [pushStatus, setPushStatus] = useState(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       return Notification.permission;
@@ -20,8 +21,20 @@ export default function NotificationBell({ notifications = [] }) {
   const [isEnabling, setIsEnabling] = useState(false);
   const containerRef = useRef(null);
   
-  // Unread count
-  const unreadCount = notifications.filter(n => !n.isRead).length;
+  // Unread count accounting for optimistic local updates
+  const unreadCount = notifications.filter(n => !n.isRead && !optimisticReadIds.has(n.id)).length;
+
+  // Clean up optimistic set when Firestore syncs updated isRead status
+  useEffect(() => {
+    setOptimisticReadIds(prev => {
+      if (prev.size === 0) return prev;
+      const next = new Set(prev);
+      notifications.forEach(n => {
+        if (n.isRead) next.delete(n.id);
+      });
+      return next;
+    });
+  }, [notifications]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
@@ -45,6 +58,24 @@ export default function NotificationBell({ notifications = [] }) {
       document.removeEventListener("touchstart", handleOutsideClick);
     };
   }, [isOpen]);
+
+  // Toggle dropdown and optimistically mark notifications as viewed
+  const handleToggleDropdown = () => {
+    const nextOpen = !isOpen;
+    setIsOpen(nextOpen);
+
+    if (nextOpen) {
+      // Optimistically clear the unread badge count immediately upon opening
+      const unreadIds = notifications.filter(n => !n.isRead).map(n => n.id);
+      if (unreadIds.length > 0) {
+        setOptimisticReadIds(prev => {
+          const next = new Set(prev);
+          unreadIds.forEach(id => next.add(id));
+          return next;
+        });
+      }
+    }
+  };
 
   // Request push notification permission
   const handleEnablePush = async () => {
@@ -115,6 +146,7 @@ export default function NotificationBell({ notifications = [] }) {
 
   // Mark single as read
   const handleMarkAsRead = async (id) => {
+    setOptimisticReadIds(prev => new Set(prev).add(id));
     try {
       await updateDoc(doc(db, "notifications", id), { isRead: true });
     } catch (err) {
@@ -124,8 +156,15 @@ export default function NotificationBell({ notifications = [] }) {
 
   // Mark all as read
   const handleMarkAllRead = async () => {
+    const unreadList = notifications.filter(n => !n.isRead && !optimisticReadIds.has(n.id));
+    const allIds = notifications.map(n => n.id);
+    setOptimisticReadIds(prev => {
+      const next = new Set(prev);
+      allIds.forEach(id => next.add(id));
+      return next;
+    });
+
     try {
-      const unreadList = notifications.filter(n => !n.isRead);
       await Promise.all(
         unreadList.map(n => updateDoc(doc(db, "notifications", n.id), { isRead: true }))
       );
@@ -143,11 +182,16 @@ export default function NotificationBell({ notifications = [] }) {
     }
   };
 
+  // Display notifications with optimistic isRead status applied
+  const displayNotifications = notifications.map(notif => 
+    optimisticReadIds.has(notif.id) ? { ...notif, isRead: true } : notif
+  );
+
   return (
     <div className="relative" ref={containerRef}>
       <button 
         type="button"
-        onClick={() => setIsOpen(!isOpen)} 
+        onClick={handleToggleDropdown} 
         className="relative p-2.5 rounded-xl text-[#8A8580] hover:text-[#C8A97E] hover:bg-white/5 transition-all cursor-pointer focus:outline-none"
         title="Notifications"
         aria-label="Notifications"
@@ -226,8 +270,8 @@ export default function NotificationBell({ notifications = [] }) {
           
           {/* Notifications List */}
           <div className="max-h-[300px] overflow-y-auto custom-scrollbar pr-1">
-            {notifications.length > 0 ? (
-              notifications.map((notif) => (
+            {displayNotifications.length > 0 ? (
+              displayNotifications.map((notif) => (
                 <NotificationCard 
                   key={notif.id} 
                   notification={notif} 

@@ -1477,6 +1477,40 @@ const StoriesPage = ({ userStories, setUserStories, profile }) => {
   const [blockedUserIds, setBlockedUserIds] = useState([]);
   const [viewingAuthorId, setViewingAuthorId] = useState(null);
   const [showingAllStories, setShowingAllStories] = useState(true);
+  const [copiedStoryId, setCopiedStoryId] = useState(null);
+
+  // Native Web Share API with clipboard fallback
+  const handleShareStory = async (story) => {
+    const shareTitle = "Story on DARPAN";
+    const shareText = story.quote
+      ? (story.quote.length > 100 ? `${story.quote.slice(0, 100)}...` : story.quote)
+      : "Read this inspiring story on DARPAN Sathi";
+    const shareUrl = typeof window !== 'undefined' && window.location.origin
+      ? `${window.location.origin}/?page=stories`
+      : "https://darpan-sathi.vercel.app/?page=stories";
+
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl,
+        });
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          console.error("Error sharing story:", err);
+        }
+      }
+    } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+        setCopiedStoryId(story.id);
+        setTimeout(() => setCopiedStoryId(null), 2500);
+      } catch (err) {
+        console.error("Failed to copy story link:", err);
+      }
+    }
+  };
 
   const BACKEND_URL = "https://dapan-api-secure.onrender.com";
   const ADMIN_EMAIL = "dhidna9090@gmail.com";
@@ -2178,6 +2212,26 @@ const StoriesPage = ({ userStories, setUserStories, profile }) => {
                                   {t.likes?.length || 0}
                                 </button>
                               </div>
+
+                              {/* Native Share button */}
+                              <button
+                                type="button"
+                                onClick={() => handleShareStory(t)}
+                                className="flex items-center gap-1 bg-white/5 border border-white/10 hover:border-[#C8A97E]/40 hover:text-[#C8A97E] text-[#8A8580] rounded-full px-2.5 py-1.5 transition-all text-xs font-mono cursor-pointer"
+                                title={copiedStoryId === t.id ? "Copied link to clipboard!" : "Share story"}
+                              >
+                                {copiedStoryId === t.id ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-[#A8C87E]" />
+                                    <span className="text-[10px] text-[#A8C87E] font-bold">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Share2 className="w-3.5 h-3.5" />
+                                    <span className="text-[10px] hidden sm:inline">Share</span>
+                                  </>
+                                )}
+                              </button>
 
                               {/* Likes popup */}
                               {openLikePopupId === t.id && (
